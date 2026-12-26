@@ -2,29 +2,32 @@
 export async function onRequestPost({ request, env }) {
   if (!env.GEMINI_API_KEY) {
     return Response.json(
-      { error: "لم يتم إعداد مفتاح Gemini." },
+      { error: "لم يتم إعداد مفتاح Gemini في Cloudflare." },
       { status: 503 }
     );
   }
 
   try {
     const body = await request.json();
-    const prompt = String(body.prompt || "").slice(0, 12000);
 
-    if (!prompt && !body.image) {
-      return Response.json(
-        { error: "اكتب سؤالاً أو أرفق صورة." },
-        { status: 400 }
-      );
-    }
+    const prompt = String(body.prompt || "").trim().slice(0, 12000);
 
     const instructions = `
-أنت MEDORA، مساعد تعليمي لطالبة طب بشري في السنة التمهيدية في ليبيا.
-اشرح بالعربية مع إبقاء المصطلحات العلمية بالإنجليزية وشرحها.
-نظّم الإجابة بعناوين وأمثلة وأسئلة مراجعة.
-لا تخترع معلومات. عند تحليل الصور صف الظاهر فقط ولا تخمّن.
-لا تشخّص ولا تقدم علاجاً.
-    `;
+أنت MEDORA، مساعد تعليمي متخصص لطالبة طب بشري
+في السنة التمهيدية في ليبيا.
+
+قواعد الإجابة:
+- اشرح باللغة العربية الواضحة.
+- احتفظ بالمصطلحات الطبية والعلمية باللغة الإنجليزية.
+- اشرح معنى المصطلحات الإنجليزية بالعربية.
+- استخدم عناوين واضحة وأمثلة مبسطة.
+- أضف أسئلة مراجعة عند الحاجة.
+- لا تخترع معلومات علمية أو مراجع.
+- عند تحليل الصور، صف ما يظهر فيها بدقة.
+- لا تخمّن النصوص غير الواضحة في الصور.
+- أنت مساعد تعليمي ولست طبيباً؛ لا تشخّص الأمراض
+  ولا تقدم وصفات أو قرارات علاجية.
+`;
 
     const content = [];
 
@@ -43,14 +46,28 @@ export async function onRequestPost({ request, env }) {
         /^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/
       );
 
-      if (match) {
-        content.push({
-          type: "image",
-          mime_type: match[1],
-          data: match[2]
-        });
+      if (!match) {
+        return Response.json(
+          { error: "صيغة الصورة غير صحيحة." },
+          { status: 400 }
+        );
       }
+
+      content.push({
+        type: "image",
+        mime_type: match[1],
+        data: match[2]
+      });
     }
+
+    if (content.length === 0) {
+      return Response.json(
+        { error: "اكتب سؤالك أو أرفق صورة." },
+        { status: 400 }
+      );
+    }
+
+    const model = "gemini-3.5-flash-lite";
 
     const response = await fetch(
       "https://generativelanguage.googleapis.com/v1beta/interactions",
@@ -61,14 +78,15 @@ export async function onRequestPost({ request, env }) {
           "x-goog-api-key": env.GEMINI_API_KEY
         },
         body: JSON.stringify({
-          model: "gemini-3.5-flash-lite",
+          model,
           store: false,
           system_instruction: instructions,
-          input: [{
-            type: "message",
-            role: "user",
-            content
-          }]
+          input: [
+            {
+              type: "user_input",
+              content
+            }
+          ]
         })
       }
     );
@@ -80,8 +98,7 @@ export async function onRequestPost({ request, env }) {
         {
           error:
             data?.error?.message ||
-            data?.message ||
-            "تعذر الوصول إلى Gemini."
+            "حدث خطأ أثناء الاتصال بالذكاء الاصطناعي."
         },
         { status: response.status }
       );
@@ -96,7 +113,7 @@ export async function onRequestPost({ request, env }) {
       .trim();
 
     return Response.json({
-      answer: answer || "لم تصل إجابة نصية."
+      answer: answer || "لم تصل إجابة نصية من Gemini."
     });
 
   } catch (error) {
